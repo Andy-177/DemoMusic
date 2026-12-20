@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>星落潮汐 · Tide of Stars</title>
+<style>
+  :root{
+    --bg0:#05060f; --bg1:#0c1024; --ink:#e8ecff; --dim:#8b93c4;
+    --acc:#7cc7ff; --acc2:#c79bff; --acc3:#ff9bd2;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    background:radial-gradient(120% 90% at 50% 0%, var(--bg1) 0%, var(--bg0) 60%);
+    color:var(--ink);
+    font-family:"Noto Serif SC","Songti SC",system-ui,-apple-system,serif;
+    overflow:hidden;
+  }
+  canvas#stage{position:fixed;inset:0;z-index:0;display:block}
+  .veil{position:fixed;inset:0;z-index:1;pointer-events:none;
+    background:radial-gradient(80% 60% at 50% 45%, transparent 30%, rgba(5,6,15,.55) 100%)}
+
+  .stage{position:relative;z-index:2;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:34px 24px 26px}
+
+  header.top{text-align:center}
+  header .tag{font-size:12px;letter-spacing:.5em;color:var(--dim);text-transform:uppercase;margin-bottom:10px}
+  header h1{
+    font-size:clamp(28px,5vw,46px);font-weight:700;letter-spacing:.12em;
+    background:linear-gradient(90deg,var(--acc),var(--acc2),var(--acc3));
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  header .sub{margin-top:8px;color:var(--dim);font-size:13px;letter-spacing:.18em}
+
+  /* 歌词区 */
+  .lyric-box{flex:1;width:100%;max-width:820px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;overflow:hidden}
+  .section-label{
+    font-size:12px;letter-spacing:.4em;color:var(--acc);text-transform:uppercase;
+    border:1px solid rgba(124,199,255,.3);border-radius:999px;padding:5px 16px;
+    opacity:.85;
+  }
+  .lyric-line{
+    font-size:clamp(22px,3.4vw,34px);text-align:center;line-height:1.7;letter-spacing:.08em;
+    min-height:2.2em;color:#c6cdea;opacity:.35;transform:translateY(10px);
+    transition:opacity .6s, transform .6s, color .6s, text-shadow .6s;
+  }
+  .lyric-line.prev{opacity:.18;transform:translateY(-8px)}
+  .lyric-line.now{
+    opacity:1;color:#fff;transform:translateY(0);
+    text-shadow:0 0 24px rgba(124,199,255,.45),0 0 48px rgba(199,155,255,.25);
+  }
+  .lyric-line.next{opacity:.35}
+
+  /* 控制条 */
+  .controls{width:100%;max-width:720px;display:flex;flex-direction:column;gap:14px}
+  .progress{height:3px;width:100%;background:rgba(255,255,255,.08);border-radius:999px;overflow:hidden}
+  .progress > i{display:block;height:100%;width:0%;border-radius:999px;
+    background:linear-gradient(90deg,var(--acc),var(--acc2),var(--acc3))}
+  .row{display:flex;align-items:center;justify-content:center;gap:18px}
+  button.play{
+    width:70px;height:70px;border-radius:50%;border:1px solid rgba(255,255,255,.18);
+    background:linear-gradient(135deg,rgba(124,199,255,.18),rgba(199,155,255,.18));
+    color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;
+    box-shadow:0 0 30px rgba(124,199,255,.25), inset 0 0 18px rgba(255,255,255,.06);
+    transition:transform .2s, box-shadow .2s;
+  }
+  button.play:hover{transform:scale(1.06);box-shadow:0 0 44px rgba(199,155,255,.4)}
+  button.play svg{width:26px;height:26px;fill:#fff}
+  .meta{font-size:12px;color:var(--dim);letter-spacing:.15em}
+  .meta b{color:var(--ink);font-weight:500}
+
+  .hint{position:fixed;bottom:10px;left:0;right:0;text-align:center;font-size:11px;color:var(--dim);z-index:2;opacity:.7}
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div class="veil"></div>
+
+<div class="stage">
+  <header class="top">
+    <div class="tag">Original Composition · Web Audio</div>
+    <h1>星落潮汐</h1>
+    <div class="sub">Tide of Stars — A 小调 · 76 BPM</div>
+  </header>
+
+  <div class="lyric-box">
+    <div class="section-label" id="sectionLabel">前奏 · Intro</div>
+    <div class="lyric-line prev" id="l0"></div>
+    <div class="lyric-line now" id="l1">点击下方按钮，坠入潮汐</div>
+    <div class="lyric-line next" id="l2"></div>
+  </div>
+
+  <div class="controls">
+    <div class="progress"><i id="bar"></i></div>
+    <div class="row">
+      <button class="play" id="playBtn" aria-label="播放">
+        <svg id="icoPlay" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+        <svg id="icoPause" viewBox="0 0 24 24" style="display:none"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+      </button>
+      <div class="meta">
+        <b id="timeMeta">0:00 / 0:00</b><br>
+        <span id="chordMeta">—</span>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="hint">原生 Web Audio 实时合成 · 多声部编曲 · 无任何外部音频文件</div>
+
+<script>
+/* ============================================================
+   《星落潮汐 Tide of Stars》
+   曲式：前奏 → 主歌 A → 预副歌 → 副歌 → 主歌 B → 桥段
+         → 末次副歌 → 尾奏
+   声部：Pad 铺底 / Lead 主旋律 / Bass 低音 / Arp 分解织体 / 打击
+   ============================================================ */
+
+const BPM = 76;
+const SPB = 60 / BPM;            // 每拍秒数
+const STEP = SPB / 2;            // 八分音符步进
+const STEPS_PER_BAR = 8;
+
+// MIDI → 频率
+const mf = m => 440 * Math.pow(2, (m - 69) / 12);
+
+// ---------- 和弦（MIDI 音高集合） ----------
+const CH = {
+  Am:[57,60,64], F:[53,57,60], C:[48,52,55], G:[55,59,62],
+  Em:[52,55,59], Dm:[50,53,57], E:[52,68,59],
+};
+const BASS = { Am:33, F:29, C:36, G:31, Em:28, Dm:26, E:28 };
+
+// ---------- 曲式数据 ----------
+// melody: 长度 8，null 表示休止；歌词逐小节一句
+const SONG = [
+  { name:"前奏 · Intro", section:"intro", bars:[
+    { chord:"Am", bass:33, melody:[64,null,69,null,72,null,69,null], lyric:"" },
+    { chord:"F",  bass:29, melody:[65,null,72,null,69,null,65,null], lyric:"" },
+  ]},
+  { name:"主歌 A · Verse", section:"verse", bars:[
+    { chord:"Am", melody:[64,null,69,null,72,null,69,null], lyric:"夜雾漫过空荡的海岸" },
+    { chord:"F",  melody:[65,null,72,null,69,null,65,null], lyric:"远方灯火沉入深蓝" },
+    { chord:"C",  melody:[67,null,64,null,60,null,64,null], lyric:"我把心跳叠进了浪声" },
+    { chord:"G",  melody:[62,null,59,null,62,null,67,null], lyric:"等一颗星坠落在前" },
+  ]},
+  { name:"预副歌 · Pre-Chorus", section:"pre", bars:[
+    { chord:"Dm", melody:[65,null,67,69,71,null,null,null], lyric:"风把回忆吹向远处" },
+    { chord:"E",  melody:[68,null,71,null,76,null,null,null], lyric:"天光正从裂隙渗出" },
+  ]},
+  { name:"副歌 · Chorus", section:"chorus", bars:[
+    { chord:"Am", melody:[69,null,72,76,72,69,null,null], lyric:"当潮汐托起整片银河" },
+    { chord:"Em", melody:[71,null,67,71,76,null,null,null], lyric:"当微光学会了高歌" },
+    { chord:"F",  melody:[69,null,72,77,72,69,null,null], lyric:"我愿穿过所有沉默" },
+    { chord:"G",  melody:[71,null,74,79,74,71,null,null], lyric:"把名字刻进你的星河" },
+    { chord:"Am", melody:[69,null,72,76,72,69,null,null], lyric:"当星河逆流成了烟火" },
+    { chord:"F",  melody:[69,null,72,null,77,null,null,null], lyric:"当岁月温柔了褶皱" },
+    { chord:"Dm", melody:[74,null,69,65,null,null,null,null], lyric:"这一程漫长的漂泊" },
+    { chord:"E",  melody:[68,71,76,null,null,null,null,null], lyric:"终于在你眼里停泊" },
+  ]},
+  { name:"主歌 B · Verse", section:"verse", bars:[
+    { chord:"Am", melody:[64,null,69,null,72,null,69,null], lyric:"礁石记得潮水的来去" },
+    { chord:"F",  melody:[65,null,72,null,69,null,65,null], lyric:"流星记得黑夜的低语" },
+    { chord:"C",  melody:[67,null,64,null,60,null,64,null], lyric:"我把孤单折成纸船" },
+    { chord:"G",  melody:[62,null,59,null,62,null,67,null], lyric:"顺着洋流漂向你" },
+  ]},
+  { name:"桥段 · Bridge", section:"bridge", bars:[
+    { chord:"F",  melody:[69,null,null,null,72,null,null,null], lyric:"风停了，云散了" },
+    { chord:"E",  melody:[71,null,null,null,68,null,null,null], lyric:"长夜尽头有光在等" },
+  ]},
+  { name:"末次副歌 · Final Chorus", section:"chorus", bars:[
+    { chord:"Am", melody:[81,null,84,88,84,81,null,null], lyric:"当潮汐托起整片银河" },
+    { chord:"Em", melody:[83,null,79,83,88,null,null,null], lyric:"当微光学会了高歌" },
+    { chord:"F",  melody:[81,null,84,89,84,81,null,null], lyric:"我愿穿过所有沉默" },
+    { chord:"G",  melody:[83,null,86,91,86,83,null,null], lyric:"把名字刻进你的星河" },
+    { chord:"Am", melody:[81,null,84,88,84,81,null,null], lyric:"当星河逆流成了烟火" },
+    { chord:"F",  melody:[81,null,84,null,89,null,null,null], lyric:"当岁月温柔了褶皱" },
+    { chord:"Dm", melody:[86,null,81,77,null,null,null,null], lyric:"这一程漫长的漂泊" },
+    { chord:"E",  melody:[80,83,88,null,null,null,null,null], lyric:"终于在你眼里停泊" },
+  ]},
+  { name:"尾奏 · Outro", section:"outro", bars:[
+    { chord:"Am", melody:[76,null,null,null,69,null,null,null], lyric:"星落潮汐，归于宁静" },
+    { chord:"Am", melody:[69,null,null,null,null,null,null,null], lyric:"月光如海，温柔不息" },
+  ]},
+];
+
+// 展开成步进表：每步记录 {bar, chord, melody, bass, lyric, section}
+const STEPS = [];
+SONG.forEach(seg => {
+  seg.bars.forEach(bar => {
+    for (let s = 0; s < STEPS_PER_BAR; s++) {
+      STEPS.push({
+        seg: seg.name, section: seg.section,
+        chord: bar.chord, bass: bar.bass ?? BASS[bar.chord],
+        melody: bar.melody[s] ?? null,
+        lyric: bar.lyric, step: s,
+      });
+    }
+  });
+});
+const TOTAL_STEPS = STEPS.length;
+const TOTAL_TIME = TOTAL_STEPS * STEP;
+
+// ---------- 音频上下文 ----------
+let actx = null, master, analyser, padBus, noiseBuf;
+let playing = false, started = false;
+let stepIdx = 0, nextTime = 0, schedulerTimer = null;
+let elapsedSec = 0, ctxStartTime = 0;
+
+function initAudio(){
+  actx = new (window.AudioContext || window.webkitAudioContext)();
+  master = actx.createGain();
+  master.gain.value = 0.9;
+
+  analyser = actx.createAnalyser();
+  analyser.fftSize = 2048;
+  analyser.smoothingTimeConstant = 0.82;
+
+  padBus = actx.createGain();
+  padBus.gain.value = 0.5;
+  const padFilter = actx.createBiquadFilter();
+  padFilter.type = "lowpass"; padFilter.frequency.value = 1600; padFilter.Q.value = 0.4;
+  padBus.connect(padFilter); padFilter.connect(analyser);
+
+  master.connect(analyser); analyser.connect(actx.destination);
+
+  // 噪声缓冲（打击/镲片）
+  noiseBuf = actx.createBuffer(1, actx.sampleRate * 1, actx.sampleRate);
+  const d = noiseBuf.getChannelData(0);
+  for (let i=0;i<d.length;i++) d[i] = Math.random()*2-1;
+}
+
+// ---------- 声部合成 ----------
+function env(g, t, a, peak, d, sustain, dur){
+  g.gain.cancelScheduledValues(t);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(peak, t + a);
+  g.gain.exponentialRampToValueAtTime(Math.max(sustain, 0.0001), t + a + d);
+  g.gain.setValueAtTime(Math.max(sustain, 0.0001), t + dur - 0.08);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+}
+
+function playPad(t, chordMidi, dur){
+  chordMidi.forEach((m, i) => {
+    const o = actx.createOscillator();
+    o.type = i === 0 ? "sawtooth" : "triangle";
+    o.frequency.value = mf(m);
+    o.detune.value = (i - 1) * 6;
+    const g = actx.createGain();
+    env(g, t, dur*0.3, 0.05, dur*0.4, 0.045, dur);
+    o.connect(g); g.connect(padBus);
+    o.start(t); o.stop(t + dur + 0.1);
+  });
+}
+
+function playLead(t, midi, dur, vel=0.28){
+  const o1 = actx.createOscillator(); o1.type = "sine"; o1.frequency.value = mf(midi);
+  const o2 = actx.createOscillator(); o2.type = "triangle"; o2.frequency.value = mf(midi);
+  const g2 = actx.createGain(); g2.gain.value = 0.35;
+  // 颤音
+  const lfo = actx.createOscillator(); lfo.frequency.value = 5.2;
+  const lfoG = actx.createGain(); lfoG.gain.value = 4;
+  lfo.connect(lfoG); lfoG.connect(o1.frequency); lfoG.connect(o2.frequency);
+  const g = actx.createGain();
+  env(g, t, 0.04, vel, 0.12, vel*0.6, dur);
+  const f = actx.createBiquadFilter(); f.type="lowpass"; f.frequency.value=4200;
+  o1.connect(g); o2.connect(g2); g2.connect(g); g.connect(f); f.connect(master);
+  o1.start(t); o2.start(t); lfo.start(t);
+  o1.stop(t+dur+0.1); o2.stop(t+dur+0.1); lfo.stop(t+dur+0.1);
+}
+
+function playBass(t, midi, dur){
+  const o = actx.createOscillator(); o.type = "sine"; o.frequency.value = mf(midi);
+  const o2 = actx.createOscillator(); o2.type="square"; o2.frequency.value = mf(midi);
+  const g2=actx.createGain(); g2.gain.value=0.12;
+  const g = actx.createGain();
+  env(g, t, 0.02, 0.22, 0.1, 0.12, dur);
+  o.connect(g); o2.connect(g2); g2.connect(g); g.connect(master);
+  o.start(t); o2.start(t); o.stop(t+dur+0.05); o2.stop(t+dur+0.05);
+}
+
+function playArp(t, midi, dur){
+  const o = actx.createOscillator(); o.type="triangle"; o.frequency.value=mf(midi);
+  const g = actx.createGain();
+  env(g, t, 0.01, 0.10, 0.08, 0.03, dur);
+  o.connect(g); g.connect(master);
+  o.start(t); o.stop(t+dur+0.05);
+}
+
+function playKick(t){
+  const o = actx.createOscillator(); const g = actx.createGain();
+  o.frequency.setValueAtTime(150, t);
+  o.frequency.exponentialRampToValueAtTime(48, t+0.12);
+  env(g, t, 0.002, 0.5, 0.1, 0.1, 0.22);
+  o.connect(g); g.connect(master);
+  o.start(t); o.stop(t+0.25);
+}
+
+function playHat(t, open=false){
+  const src = actx.createBufferSource(); src.buffer = noiseBuf;
+  const f = actx.createBiquadFilter(); f.type="highpass"; f.frequency.value=7000;
+  const g = actx.createGain();
+  env(g, t, 0.001, open?0.12:0.08, 0.05, 0.02, open?0.18:0.06);
+  src.connect(f); f.connect(g); g.connect(master);
+  src.start(t); src.stop(t+0.2);
+}
+
+// ---------- 步进调度 ----------
+function scheduleStep(idx, t){
+  const s = STEPS[idx];
+  const sec = s.section;
+  const barDur = STEPS_PER_BAR * STEP;
+
+  // 每小节：Pad + Bass
+  if (s.step === 0){
+    playPad(t, CH[s.chord], barDur);
+    if (sec !== "intro") playBass(t, s.bass, barDur * 0.9);
+  }
+  // 琶音分解：每步上行拨动和弦音
+  const arpNotes = CH[s.chord];
+  const arpM = arpNotes[idx % arpNotes.length] + 12;
+  if (sec !== "intro" || s.step % 2 === 0) playArp(t, arpM, STEP*0.9);
+
+  // 主旋律
+  if (s.melody != null) playLead(t, s.melody, STEP*1.7, sec==="chorus"||sec==="final" ? 0.3 : 0.24);
+
+  // 打击：副歌/末次副歌进鼓，主歌轻镲
+  if (sec === "chorus" || sec === "final"){
+    if (s.step === 0 || s.step === 4) playKick(t);
+    if (s.step === 2 || s.step === 6) playHat(t);
+    if (s.step === 7) playHat(t, true);
+  } else if (sec === "verse"){
+    if (s.step === 4) playHat(t);
+  }
+}
+
+function scheduler(){
+  while (nextTime < actx.currentTime + 0.15){
+    if (stepIdx >= TOTAL_STEPS){ finishSong(); return; }
+    scheduleStep(stepIdx, nextTime);
+    nextTime += STEP;
+    stepIdx++;
+  }
+}
+
+// ---------- 播放控制 ----------
+const playBtn = document.getElementById("playBtn");
+const icoPlay = document.getElementById("icoPlay"), icoPause = document.getElementById("icoPause");
+
+async function toggle(){
+  if (!actx) initAudio();
+  if (actx.state === "suspended") await actx.resume();
+  if (!playing){
+    if (stepIdx >= TOTAL_STEPS){ elapsedSec = 0; resetSong(); }
+    playing = true;
+    ctxStartTime = actx.currentTime;
+    nextTime = actx.currentTime + 0.08;
+    schedulerTimer = setInterval(scheduler, 25);
+    icoPlay.style.display="none"; icoPause.style.display="block";
+  } else {
+    playing = false;
+    clearInterval(schedulerTimer);
+    elapsedSec += actx.currentTime - ctxStartTime;
+    icoPlay.style.display="block"; icoPause.style.display="none";
+  }
+}
+
+function resetSong(){ stepIdx = 0; }
+function finishSong(){
+  clearInterval(schedulerTimer); playing = false; stepIdx = 0; elapsedSec = 0;
+  icoPlay.style.display="block"; icoPause.style.display="none";
+  updateLyric("乐曲终 · 感谢聆听", "", "");
+}
+
+playBtn.addEventListener("click", toggle);
+
+// ---------- 歌词 / 进度 UI ----------
+const l0=document.getElementById("l0"), l1=document.getElementById("l1"), l2=document.getElementById("l2");
+const sectionLabel=document.getElementById("sectionLabel");
+const bar=document.getElementById("bar"), timeMeta=document.getElementById("timeMeta"), chordMeta=document.getElementById("chordMeta");
+let lastLyric = "", lastSection = "";
+
+function lyricForStep(idx){
+  // 当前句：所在小节歌词；prev/next 取前后小节
+  const barStart = Math.floor(idx / STEPS_PER_BAR) * STEPS_PER_BAR;
+  const cur = STEPS[barStart];
+  const prev = STEPS[barStart - STEPS_PER_BAR];
+  const next = STEPS[barStart + STEPS_PER_BAR];
+  return {
+    cur: cur.lyric, prev: prev ? prev.lyric : "",
+    next: next ? next.lyric : "", section: cur.seg, chord: cur.chord,
+  };
+}
+
+function updateLyric(prev, now, next){
+  l0.textContent = prev; l1.textContent = now; l2.textContent = next;
+  l0.className = "lyric-line prev"; l1.className = "lyric-line now"; l2.className = "lyric-line next";
+}
+
+function fmt(t){
+  t = Math.max(0, t);
+  const m = Math.floor(t/60), s = Math.floor(t%60);
+  return m + ":" + String(s).padStart(2,"0");
+}
+
+setInterval(() => {
+  if (!actx) return;
+  const elapsed = playing ? elapsedSec + (actx.currentTime - ctxStartTime) : elapsedSec;
+  const pct = Math.min(100, Math.max(0, (elapsed / TOTAL_TIME) * 100));
+  bar.style.width = pct + "%";
+  timeMeta.textContent = fmt(elapsed) + " / " + fmt(TOTAL_TIME);
+
+  const idx = Math.min(TOTAL_STEPS-1, Math.max(0, Math.floor(elapsed / STEP)));
+  const info = lyricForStep(idx);
+  chordMeta.textContent = "和弦 · " + info.chord;
+  if (info.cur !== lastLyric){
+    updateLyric(info.prev, info.cur || "（器乐段）", info.next);
+    lastLyric = info.cur;
+  }
+  if (info.section !== lastSection){
+    sectionLabel.textContent = info.section;
+    lastSection = info.section;
+  }
+}, 100);
+
+// ---------- 可视化：星空粒子 + 频谱 ----------
+const canvas = document.getElementById("stage"), cv = canvas.getContext("2d");
+let W, H, particles = [];
+function resize(){ W = canvas.width = innerWidth; H = canvas.height = innerHeight; }
+resize(); addEventListener("resize", resize);
+
+function makeStars(){
+  particles = [];
+  const n = Math.floor(W*H/9000);
+  for (let i=0;i<n;i++){
+    particles.push({
+      x: Math.random()*W, y: Math.random()*H,
+      r: Math.random()*1.6+0.3, p: Math.random()*Math.PI*2,
+      sp: 0.0006+Math.random()*0.0012, hue: Math.random()*60+200,
+    });
+  }
+}
+makeStars(); addEventListener("resize", makeStars);
+
+let freq = null;
+function draw(){
+  requestAnimationFrame(draw);
+  cv.fillStyle = "rgba(5,6,15,0.28)";
+  cv.fillRect(0,0,W,H);
+
+  // 频谱
+  let level = 0;
+  if (analyser){
+    if (!freq) freq = new Uint8Array(analyser.frequencyBinCount);
+    analyser.getByteFrequencyData(freq);
+    const bars = 90, bw = W / bars;
+    for (let i=0;i<bars;i++){
+      const v = freq[Math.floor(i*1.5)] / 255;
+      level += v;
+      const h = v * H * 0.28;
+      const hue = 200 + i*1.6;
+      cv.fillStyle = `hsla(${hue},85%,${55+v*20}%,${0.35+v*0.5})`;
+      cv.fillRect(i*bw+1, H-h-10, bw-2, h);
+    }
+    level /= bars;
+  }
+
+  // 星星脉动
+  const t = performance.now();
+  particles.forEach(p => {
+    p.p += p.sp * 16;
+    const tw = 0.5 + Math.sin(p.p)*0.5;
+    const pulse = 1 + level*2.2;
+    cv.beginPath();
+    cv.arc(p.x, p.y, p.r*pulse*(0.6+tw*0.6), 0, Math.PI*2);
+    cv.fillStyle = `hsla(${p.hue},80%,80%,${0.25+tw*0.5+level*0.3})`;
+    cv.fill();
+  });
+}
+draw();
+</script>
+</body>
+</html>
